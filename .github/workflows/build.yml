@@ -1,19 +1,47 @@
-# Builds the release APK on every push and pull request, and on demand
-# (Actions tab > Build APK > Run workflow). Download it from the run's
+# Builds the release APK on every push to main, every pull request, and on
+# demand (Actions tab > Build APK > Run workflow). Download it from the run's
 # "Artifacts" section at the bottom of the run page.
+#
+# Publishing a version: push a tag named v<versionName>, e.g. v1.4. The build
+# then also creates the GitHub Release "Volume Booster 1.4" with the APK
+# attached as VolumeBooster.apk, using release-notes/1.4.md as its text.
+# The run stops without publishing if the tag doesn't match versionName in
+# app/build.gradle.kts or the release-notes file is missing.
 name: Build APK
 
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write   # needed to create the release on tag pushes
     steps:
       - uses: actions/checkout@v4
+
+      - name: Read version
+        id: version
+        run: echo "name=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)" >> "$GITHUB_OUTPUT"
+
+      - name: Check tag matches version and release notes exist
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          VERSION: ${{ steps.version.outputs.name }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [ "$TAG" != "v$VERSION" ]; then
+            echo "::error::Tag $TAG doesn't match versionName $VERSION in app/build.gradle.kts (expected v$VERSION)"
+            exit 1
+          fi
+          if [ ! -s "release-notes/$VERSION.md" ]; then
+            echo "::error::Missing release-notes/$VERSION.md"
+            exit 1
+          fi
 
       - uses: actions/setup-java@v4
         with:
@@ -26,11 +54,22 @@ jobs:
         run: ./gradlew assembleRelease
 
       - name: Name the APK after the version
-        run: |
-          version=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
-          mv app/build/outputs/apk/release/app-release.apk "VolumeBooster-$version.apk"
+        run: mv app/build/outputs/apk/release/app-release.apk "VolumeBooster-${{ steps.version.outputs.name }}.apk"
 
       - uses: actions/upload-artifact@v4
         with:
           name: VolumeBooster-apk
           path: VolumeBooster-*.apk
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.name }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cp "VolumeBooster-$VERSION.apk" VolumeBooster.apk
+          gh release create "$TAG" VolumeBooster.apk \
+            --title "Volume Booster $VERSION" \
+            --notes-file "release-notes/$VERSION.md" \
+            --verify-tag
