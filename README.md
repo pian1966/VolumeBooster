@@ -26,6 +26,16 @@ Requires JDK 17+ and the Android SDK (API 36).
 
 The APK is written to `app/build/outputs/apk/release/app-release.apk`.
 
+GitHub Actions also builds the APK on every push and pull request; download it from the run's Artifacts section.
+
+## Publishing a version
+
+1. Set `versionCode` and `versionName` in `app/build.gradle.kts`.
+2. Write the release text in `release-notes/<versionName>.md`.
+3. Push a tag named `v<versionName>` (for example `v1.4`).
+
+GitHub Actions then builds the APK and publishes the release with it attached as `VolumeBooster.apk`.
+
 ## Warning
 
 High boost levels can distort audio, damage speakers, and harm your hearing. Start with a low media volume.
