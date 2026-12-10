@@ -53,11 +53,51 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      # The permanent signing key comes from two repo secrets
+      # (Settings > Secrets and variables > Actions):
+      #   SIGNING_KEYSTORE_BASE64    the .p12 keystore, base64-encoded
+      #   SIGNING_KEYSTORE_PASSWORD  its password
+      # Without them (e.g. pull requests from forks) the APK is debug-signed,
+      # and publishing a release is refused.
+      - name: Set up signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.p12"
+            echo "SIGNING_KEYSTORE=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
+            echo "SIGNING_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "Signing with the permanent release key."
+          else
+            echo "::warning::Signing secrets not set; the APK is signed with a temporary debug key."
+          fi
+
       - name: Build release APK
         run: ./gradlew assembleRelease
 
       - name: Name the APK after the version
         run: mv app/build/outputs/apk/release/app-release.apk "VolumeBooster-${{ steps.version.outputs.name }}.apk"
+
+      # Releases must be signed with the permanent key, or phones won't update.
+      # This is the key's public certificate fingerprint (safe to publish).
+      - name: Check signing key
+        id: signature
+        env:
+          RELEASE_CERT_SHA256: 7fd79b44fffd2855f164a5435e0769ea8b4cbb36b3a481cc3fa43d6756ddc076
+          PUBLISH: ${{ steps.version.outputs.publish }}
+        run: |
+          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          actual=$("$apksigner" verify --print-certs VolumeBooster-*.apk | grep -m1 'certificate SHA-256 digest' | awk '{print $NF}')
+          echo "APK certificate SHA-256: $actual"
+          if [ "$actual" = "$RELEASE_CERT_SHA256" ]; then
+            echo "Signed with the permanent release key."
+          elif [ "$PUBLISH" = true ]; then
+            echo "::error::Not signed with the permanent release key; refusing to publish. Check the SIGNING_* repo secrets."
+            exit 1
+          else
+            echo "::warning::Not signed with the permanent release key (fine for test builds)."
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
