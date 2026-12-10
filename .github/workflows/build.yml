@@ -1,0 +1,36 @@
+# Builds the release APK on every push and pull request, and on demand
+# (Actions tab > Build APK > Run workflow). Download it from the run's
+# "Artifacts" section at the bottom of the run page.
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build release APK
+        run: ./gradlew assembleRelease
+
+      - name: Name the APK after the version
+        run: |
+          version=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          mv app/build/outputs/apk/release/app-release.apk "VolumeBooster-$version.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VolumeBooster-apk
+          path: VolumeBooster-*.apk
