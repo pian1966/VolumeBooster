@@ -2,46 +2,49 @@
 # demand (Actions tab > Build APK > Run workflow). Download it from the run's
 # "Artifacts" section at the bottom of the run page.
 #
-# Publishing a version: push a tag named v<versionName>, e.g. v1.4. The build
-# then also creates the GitHub Release "Volume Booster 1.4" with the APK
-# attached as VolumeBooster.apk, using release-notes/1.4.md as its text.
-# The run stops without publishing if the tag doesn't match versionName in
-# app/build.gradle.kts or the release-notes file is missing.
+# Publishing a version happens by itself: when main has a versionName (in
+# app/build.gradle.kts) that has a release-notes/<versionName>.md file but no
+# GitHub Release yet, the build creates the tag v<versionName> and the release
+# "Volume Booster <versionName>" with the APK attached as VolumeBooster.apk.
+# Versions that already have a release are only built, never published again.
 name: Build APK
 
 on:
   push:
     branches: [main]
-    tags: ['v*']
   pull_request:
   workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
 
 jobs:
   build:
     runs-on: ubuntu-latest
     permissions:
-      contents: write   # needed to create the release on tag pushes
+      contents: write   # needed to create the tag and release
     steps:
       - uses: actions/checkout@v4
 
-      - name: Read version
+      - name: Read version and decide whether to publish
         id: version
-        run: echo "name=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)" >> "$GITHUB_OUTPUT"
-
-      - name: Check tag matches version and release notes exist
-        if: startsWith(github.ref, 'refs/tags/')
         env:
-          VERSION: ${{ steps.version.outputs.name }}
-          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$TAG" != "v$VERSION" ]; then
-            echo "::error::Tag $TAG doesn't match versionName $VERSION in app/build.gradle.kts (expected v$VERSION)"
-            exit 1
+          version=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          echo "name=$version" >> "$GITHUB_OUTPUT"
+          publish=false
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+            if gh release view "v$version" > /dev/null 2>&1; then
+              echo "Version $version already has a release; building only."
+            elif [ -s "release-notes/$version.md" ]; then
+              echo "Version $version has release notes and no release yet; will publish."
+              publish=true
+            else
+              echo "Version $version has no release-notes/$version.md; building only."
+            fi
           fi
-          if [ ! -s "release-notes/$VERSION.md" ]; then
-            echo "::error::Missing release-notes/$VERSION.md"
-            exit 1
-          fi
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-java@v4
         with:
@@ -62,14 +65,13 @@ jobs:
           path: VolumeBooster-*.apk
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: steps.version.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.name }}
-          TAG: ${{ github.ref_name }}
         run: |
           cp "VolumeBooster-$VERSION.apk" VolumeBooster.apk
-          gh release create "$TAG" VolumeBooster.apk \
+          gh release create "v$VERSION" VolumeBooster.apk \
+            --target "$GITHUB_SHA" \
             --title "Volume Booster $VERSION" \
-            --notes-file "release-notes/$VERSION.md" \
-            --verify-tag
+            --notes-file "release-notes/$VERSION.md"

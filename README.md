@@ -32,9 +32,9 @@ GitHub Actions also builds the APK on every push and pull request; download it f
 
 1. Set `versionCode` and `versionName` in `app/build.gradle.kts`.
 2. Write the release text in `release-notes/<versionName>.md`.
-3. Push a tag named `v<versionName>` (for example `v1.4`).
+3. Merge to `main`.
 
-GitHub Actions then builds the APK and publishes the release with it attached as `VolumeBooster.apk`.
+GitHub Actions then builds the APK, creates the tag `v<versionName>`, and publishes the release with the APK attached as `VolumeBooster.apk`. A version that already has a release is not published again.
 
 ## Warning
 
